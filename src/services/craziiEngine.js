@@ -1,8 +1,13 @@
 /**
- * CRAZII ENGINE — FINGREEN 1:1 CLEAN EDITION
- * Cài đặt thuật toán Pine Script v6:
- * 1. CRAZII WEB 1:1 — FINGREEN CLEAN EDITION (Biểu đồ chính)
- * 2. CRAZII KSI + KCX_3.0 COMBO — FINGREEN 1:1 (Biểu đồ phụ / Volume dưới)
+ * CRAZII ENGINE — FINGREEN 1:1 CLEAN EDITION (AUTO MTF)
+ * Bản cập nhật mới nhất chuẩn Pine Script v6:
+ * 1. Tự chuyển mốc theo khung thời gian (AUTO MTF: M5 -> H1 -> H4 -> 1D)
+ *    - Tier 1: M1 - M15 (<=900s) -> Phiên Ngày 1D (tierMult = 1.0, Tag: OP)
+ *    - Tier 2: M30 - 1H (<=3600s) -> Phiên Tuần 1W (tierMult = 3.0, Tag: OP (1W))
+ *    - Tier 3: 2H - 12H gồm 4H (<=43200s) -> Phiên Tháng 1M (tierMult = 6.0, Tag: OP (1M))
+ *    - Tier 4: 1D (<=86400s) -> Phiên Quý 3M (tierMult = 11.0, Tag: OP (3M))
+ *    - Tier 5: 1W+ (>86400s) -> Phiên Năm 12M (tierMult = 22.0, Tag: OP (1Y))
+ * 2. CRAZII KSI + KCX_3.0 COMBO (Biểu đồ phụ / Volume dưới)
  */
 
 // =============================================================================
@@ -158,10 +163,6 @@ export function calcATR(bars, period = 14) {
   return atr;
 }
 
-// =============================================================================
-// 2. ĐỘNG CƠ TÍNH TOÁN CHÍNH CRAZII
-// =============================================================================
-
 export function normalizeTimeToSec(t) {
   if (typeof t === 'number') {
     return t > 1e11 ? Math.floor(t / 1000) : t;
@@ -176,6 +177,10 @@ export function normalizeTimeToSec(t) {
   }
   return Math.floor(Date.now() / 1000);
 }
+
+// =============================================================================
+// 2. ĐỘNG CƠ TÍNH TOÁN CHÍNH CRAZII AUTO MTF
+// =============================================================================
 
 export function computeCrazii(rawBars, options = {}) {
   if (!rawBars || rawBars.length === 0) {
@@ -225,6 +230,8 @@ export function computeCrazii(rawBars, options = {}) {
 
   const {
     symbol = 'XAUUSD',
+    timeframe = 'M5',
+    mtfMode = 'Tự chuyển mốc theo khung (M5:1D | H1:1W | H4:1M | 1D:3M)',
     preset = symbol === 'XAUUSD' ? 'XAUUSD Gold (0.40% OP)' : 'Crypto 24/7 (ATR14 / 3.5)',
     ktrPct = 0.40,
     opMode = 'Daily Open (1D)',
@@ -234,56 +241,101 @@ export function computeCrazii(rawBars, options = {}) {
     emaSc = 1.0,
     diaSens = 1.0,
     diaCool = 4,
-    confirm = true,
     momLen = 10,
     xtreme = -300.0,
     ksiScale = 60.0,
   } = options;
 
+  // 1. Phân tầng khung thời gian tự động (Auto MTF)
+  const tfSecMap = {
+    M1: 60,
+    M5: 300,
+    M15: 900,
+    M30: 1800,
+    H1: 3600,
+    '1H': 3600,
+    H4: 14400,
+    '4H': 14400,
+    D1: 86400,
+    '1D': 86400,
+    W1: 604800,
+    '1W': 604800,
+  };
+  const tfSec = tfSecMap[timeframe] || 300;
+
+  const isAutoMtf = mtfMode === 'Tự chuyển mốc theo khung (M5:1D | H1:1W | H4:1M | 1D:3M)';
+  const hideBigTf = (mtfMode === 'Chỉ hiện đường trên M1-M15 (Tự ẩn từ M30/H1/H4/1D+)') && (tfSec > 900);
+
+  // Phân cấp Tier: 1 = M1-M15 (1D), 2 = M30-1H (1W), 3 = 2H-12H gồm 4H (1M), 4 = 1D (3M), 5 = 1W+ (12M)
+  const tfTier = !isAutoMtf ? 1 : (tfSec <= 900 ? 1 : tfSec <= 3600 ? 2 : tfSec <= 43200 ? 3 : tfSec <= 86400 ? 4 : 5);
+
+  const opTag = tfTier === 1 ? 'OP' :
+    tfTier === 2 ? 'OP (1W)' :
+    tfTier === 3 ? 'OP (1M)' :
+    tfTier === 4 ? 'OP (3M)' : 'OP (1Y)';
+
+  const tierMult = tfTier === 1 ? 1.0 :
+    tfTier === 2 ? 3.0 :
+    tfTier === 3 ? 6.0 :
+    tfTier === 4 ? 11.0 : 22.0;
+
   const n = bars.length;
   const closes = bars.map(b => b.close);
   const mintick = symbol === 'XRPUSD' ? 0.0001 : 0.01;
 
-  // 1. Tính 10-EMA
+  // 2. Tính 10-EMA R3
   const emaPeriods = [2, 3, 5, 8, 10, 13, 15, 20, 25, 30].map(p =>
     Math.max(2, Math.round(p * emaSc))
   );
   const emas = emaPeriods.map(p => calcEMA(closes, p));
 
-  // 2. Tính RSI & MACD
+  // 3. Tính RSI & MACD
   const rsi = calcRSI(closes, 14);
   const rsiEma9 = calcEMA(rsi, 9);
   const { hist: mH } = calcMACD(closes, 12, 26, 9);
 
-  // 3. Tính CCI & WPR cho KCX
+  // 4. Tính CCI & WPR cho KCX
   const cci = calcCCI(bars, momLen);
   const wpr5 = calcWPR(bars, 5);
   const wpr8 = calcWPR(bars, 8);
   const wpr10 = calcWPR(bars, 10);
   const wpr14 = calcWPR(bars, 14);
 
-  // 4. Volume SMA
+  // 5. Volume SMA & ATR
   const volumes = bars.map(b => b.volume || 0);
   const volSma = calcSMA(volumes, 20);
   const atr14 = calcATR(bars, 14);
 
-  // 5. Tính Session (OP, MLP, Pivot 01, Pivot 02, KTR, KCB)
-  // Quản lý ngày theo UTC+7
-  const getDayKey = (timeVal) => {
-    let d;
-    if (typeof timeVal === 'number') {
-      // Nếu là giây hay ms
-      d = new Date(timeVal > 1e11 ? timeVal : timeVal * 1000);
-    } else if (typeof timeVal === 'string') {
-      d = new Date(timeVal);
-    } else {
-      d = new Date();
-    }
-    // Chuyển sang UTC+7
+  // 6. Tính Session Keys theo múi giờ UTC+7
+  const getSessionKey = (timeVal, tier) => {
+    const d = new Date(timeVal * 1000);
     const utcMs = d.getTime() + (d.getTimezoneOffset() * 60000);
-    const targetMs = utcMs + (7 * 3600000);
-    const targetDate = new Date(targetMs);
-    return targetDate.getUTCFullYear() * 10000 + (targetDate.getUTCMonth() + 1) * 100 + targetDate.getUTCDate();
+    const targetMs = utcMs + (7 * 3600000); // UTC+7
+    const tDate = new Date(targetMs);
+    const y = tDate.getUTCFullYear();
+    const m = tDate.getUTCMonth(); // 0..11
+    const dt = tDate.getUTCDate();
+
+    if (tier === 1) {
+      // Ngày mới: YYYYMMDD
+      return y * 10000 + (m + 1) * 100 + dt;
+    } else if (tier === 2) {
+      // Tuần mới: mốc thứ Hai đầu tuần
+      const dow = tDate.getUTCDay(); // 0: CN, 1: T2..
+      const diffToMon = dow === 0 ? 6 : dow - 1;
+      const monMs = targetMs - diffToMon * 86400000;
+      const monDate = new Date(monMs);
+      return monDate.getUTCFullYear() * 10000 + (monDate.getUTCMonth() + 1) * 100 + monDate.getUTCDate();
+    } else if (tier === 3) {
+      // Tháng mới: YYYYMM
+      return y * 100 + (m + 1);
+    } else if (tier === 4) {
+      // Quý mới (3 Tháng): YYYYQ (Q = 0..3)
+      return y * 10 + Math.floor(m / 3);
+    } else {
+      // Năm mới: YYYY
+      return y;
+    }
   };
 
   const opPrices = new Array(n).fill(0);
@@ -305,15 +357,15 @@ export function computeCrazii(rawBars, options = {}) {
   let prevH = bars[0].high;
   let prevL = bars[0].low;
   let prevC = bars[0].close;
-  let lastDayKey = -1;
+  let lastSessKey = -1;
   let currentOP = bars[0].open;
 
   for (let i = 0; i < n; i++) {
     const b = bars[i];
-    const dKey = getDayKey(b.time);
+    const sKey = getSessionKey(b.time, tfTier);
 
-    const isNewDay = dKey !== lastDayKey && lastDayKey !== -1;
-    if (isNewDay) {
+    const isNewSess = sKey !== lastSessKey && lastSessKey !== -1;
+    if (isNewSess) {
       prevO = curO;
       prevH = curH;
       prevL = curL;
@@ -322,10 +374,10 @@ export function computeCrazii(rawBars, options = {}) {
       curO = b.open;
       curH = b.high;
       curL = b.low;
-      lastDayKey = dKey;
+      lastSessKey = sKey;
     } else {
-      if (lastDayKey === -1) {
-        lastDayKey = dKey;
+      if (lastSessKey === -1) {
+        lastSessKey = sKey;
         currentOP = b.open;
       }
       curH = Math.max(curH, b.high);
@@ -348,19 +400,21 @@ export function computeCrazii(rawBars, options = {}) {
     pivot01s[i] = piv1;
     pivot02s[i] = piv2;
 
-    // KTR step
-    let ktrStep = currentOP * 0.0040;
+    // KTR Step với hệ số bậc tierMult
+    let baseStep = currentOP * 0.0040;
     if (preset === 'XAUUSD Gold (0.40% OP)' || symbol === 'XAUUSD') {
-      ktrStep = currentOP * 0.0040;
+      baseStep = currentOP * 0.0040;
     } else if (preset === 'Indices / Nikkei (0.344% OP)') {
-      ktrStep = currentOP * 0.003444;
+      baseStep = currentOP * 0.003444;
     } else if (preset === 'Forex Majors (ATR14 / 4)') {
-      ktrStep = (atr14[i] || currentOP * 0.004) / 4.0;
+      baseStep = (atr14[i] || currentOP * 0.004) / 4.0;
     } else if (preset === 'Crypto 24/7 (ATR14 / 3.5)') {
-      ktrStep = (atr14[i] || currentOP * 0.004) / 3.5;
+      baseStep = (atr14[i] || currentOP * 0.004) / 3.5;
     } else {
-      ktrStep = currentOP * (ktrPct / 100.0);
+      baseStep = currentOP * (ktrPct / 100.0);
     }
+
+    const ktrStep = baseStep * tierMult;
 
     ktrP1s[i] = currentOP + 1.0 * ktrStep;
     ktrP2s[i] = currentOP + 2.0 * ktrStep;
@@ -374,7 +428,7 @@ export function computeCrazii(rawBars, options = {}) {
       : currentOP - 4.15 * ktrStep;
   }
 
-  // 6. Tính nến Vàng / Đỏ (Bull Votes 10-EMA) & Diamonds & KCX & KSI
+  // 7. Tính nến Vàng / Đỏ (Bull Votes 10-EMA) & Diamonds & KCX & KSI
   const isYellowArr = new Array(n).fill(false);
   const candleColors = new Array(n).fill('#E03124');
   const blueDiamonds = [];
@@ -483,7 +537,7 @@ export function computeCrazii(rawBars, options = {}) {
     }
   }
 
-  // 7. Cấu trúc nến chuẩn Lightweight Charts
+  // 8. Cấu trúc nến chuẩn Lightweight Charts
   const candles = bars.map((b, i) => {
     const col = candleColors[i];
     return {
@@ -498,7 +552,7 @@ export function computeCrazii(rawBars, options = {}) {
     };
   });
 
-  // 8. Dữ liệu cho Subpane (BOYS BUYING & KCX 3.0)
+  // 9. Dữ liệu cho Subpane (BOYS BUYING & KCX 3.0)
   const boysBuyingData = bars.map((b, i) => ({
     time: b.time,
     value: ksiVals[i] * ksiScale,
@@ -531,47 +585,41 @@ export function computeCrazii(rawBars, options = {}) {
     return null;
   }).filter(Boolean);
 
-  // 9. Lấy các mốc Level mới nhất trên cây nến cuối cùng (phục vụ vẽ đường kẻ toàn màn hình)
+  // 10. Mức giá Level trên cây nến cuối cùng (kèm logic Auto MTF)
   const lastIdx = n - 1;
   const lastClose = closes[lastIdx];
   const lastOP = opPrices[lastIdx];
   const isAboveOP = lastClose >= lastOP;
-  const ktrStep = Math.abs(ktrP1s[lastIdx] - lastOP);
+  const allowLvls = !hideBigTf;
 
   const latestLevels = {
-    op: { value: lastOP, color: '#FFFFFF', tag: 'OP', style: 'dotted', show: true },
-    mlp: { value: mlpPrices[lastIdx], color: '#F7E98E', tag: 'MLP', style: 'dotted', show: true },
+    op: { value: lastOP, color: '#FFFFFF', tag: opTag, style: 'dotted', show: allowLvls },
+    mlp: { value: mlpPrices[lastIdx], color: '#F7E98E', tag: 'MLP', style: 'dotted', show: allowLvls },
     pivot01: {
       value: pivot01s[lastIdx],
       color: '#00C8D7',
       tag: 'Pivot 01',
       style: 'solid',
-      show: !actSide || isAboveOP || pivot01s[lastIdx] <= lastOP * 1.015,
+      show: allowLvls && (!actSide || isAboveOP),
     },
     pivot02: {
       value: pivot02s[lastIdx],
       color: '#E91E63',
       tag: 'Pivot 02',
       style: 'solid',
-      show: !actSide || !isAboveOP || pivot02s[lastIdx] >= lastOP * 0.985,
+      show: allowLvls && (!actSide || !isAboveOP),
     },
-    kcb01: { value: kcb01s[lastIdx], color: '#B3D9EA', tag: 'KCB 01', style: 'solid', show: true },
-    ktrP1: { value: ktrP1s[lastIdx], color: '#76FF03', tag: 'KTR+1', style: 'dashed', show: !actSide || isAboveOP },
-    ktrP2: { value: ktrP2s[lastIdx], color: '#F5E614', tag: 'KTR+2', style: 'dashed', show: !actSide || isAboveOP },
-    ktrP3: { value: ktrP3s[lastIdx], color: '#D4A017', tag: 'KTR+3', style: 'dashed', show: !actSide || isAboveOP },
-    ktrM1: {
-      value: ktrM1s[lastIdx],
-      color: '#76FF03',
-      tag: 'KTR-1',
-      style: 'dashed',
-      show: !actSide || !isAboveOP || Math.abs(lastClose - lastOP) <= ktrStep * 1.2,
-    },
-    ktrM2: { value: ktrM2s[lastIdx], color: '#F5E614', tag: 'KTR-2', style: 'dashed', show: !actSide || !isAboveOP },
-    ktrM3: { value: ktrM3s[lastIdx], color: '#D4A017', tag: 'KTR-3', style: 'dashed', show: !actSide || !isAboveOP },
-    priceLine: { value: lastClose, color: '#888E99', tag: 'Price Line', style: 'dashed', show: true },
+    kcb01: { value: kcb01s[lastIdx], color: '#B3D9EA', tag: 'KCB 01', style: 'solid', show: allowLvls },
+    ktrP1: { value: ktrP1s[lastIdx], color: '#76FF03', tag: 'KTR+1', style: 'dashed', show: allowLvls && (!actSide || isAboveOP) },
+    ktrP2: { value: ktrP2s[lastIdx], color: '#F5E614', tag: 'KTR+2', style: 'dashed', show: allowLvls && (!actSide || isAboveOP) },
+    ktrP3: { value: ktrP3s[lastIdx], color: '#D4A017', tag: 'KTR+3', style: 'dashed', show: allowLvls && (!actSide || isAboveOP) },
+    ktrM1: { value: ktrM1s[lastIdx], color: '#76FF03', tag: 'KTR-1', style: 'dashed', show: allowLvls && (!actSide || !isAboveOP) },
+    ktrM2: { value: ktrM2s[lastIdx], color: '#F5E614', tag: 'KTR-2', style: 'dashed', show: allowLvls && (!actSide || !isAboveOP) },
+    ktrM3: { value: ktrM3s[lastIdx], color: '#D4A017', tag: 'KTR-3', style: 'dashed', show: allowLvls && (!actSide || !isAboveOP) },
+    priceLine: { value: lastClose, color: '#888E99', tag: 'Price Line', style: 'dashed', show: allowLvls },
   };
 
-  // 10. Điểm Buy/Sell DDKIEN (HUD)
+  // 11. Điểm Buy/Sell DDKIEN (HUD)
   const buyGate = lastClose > lastOP && isYellowArr[lastIdx];
   const sellGate = lastClose < lastOP && !isYellowArr[lastIdx];
   const refDml = activeDml || lastOP;
@@ -591,6 +639,7 @@ export function computeCrazii(rawBars, options = {}) {
     status: hudStatus,
     color: hudColor,
     isAboveOP,
+    opTag,
     isYellow: isYellowArr[lastIdx],
     candleColor: candleColors[lastIdx],
     ksiGreen: ksiGreens[lastIdx],

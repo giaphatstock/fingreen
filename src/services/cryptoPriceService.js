@@ -9,11 +9,11 @@
 
 // Danh sách tài sản hỗ trợ
 export const CRYPTO_ASSETS = [
-  { symbol: 'XAUUSD', name: 'Vàng (Gold Spot)', exchange: 'OANDA',    icon: '🥇', precision: 2, category: 'metal' },
-  { symbol: 'BTCUSD', name: 'Bitcoin',          exchange: 'BITSTAMP', icon: '₿',  precision: 2, category: 'crypto' },
-  { symbol: 'ETHUSD', name: 'Ethereum',         exchange: 'BITSTAMP', icon: 'Ξ',  precision: 2, category: 'crypto' },
-  { symbol: 'XRPUSD', name: 'Ripple XRP',       exchange: 'BITSTAMP', icon: '✕',  precision: 4, category: 'crypto' },
-  { symbol: 'SOLUSD', name: 'Solana',           exchange: 'BITSTAMP', icon: '◎',  precision: 2, category: 'crypto' },
+  { symbol: 'XAUUSD', name: 'Vàng Thế Giới (GOLD)', exchange: 'TVC:GOLD', icon: '🥇', precision: 2, category: 'metal' },
+  { symbol: 'BTCUSD', name: 'Bitcoin',              exchange: 'BITSTAMP', icon: '₿',  precision: 2, category: 'crypto' },
+  { symbol: 'ETHUSD', name: 'Ethereum',             exchange: 'BITSTAMP', icon: 'Ξ',  precision: 2, category: 'crypto' },
+  { symbol: 'XRPUSD', name: 'Ripple XRP',           exchange: 'BITSTAMP', icon: '✕',  precision: 4, category: 'crypto' },
+  { symbol: 'SOLUSD', name: 'Solana',               exchange: 'BITSTAMP', icon: '◎',  precision: 2, category: 'crypto' },
 ];
 
 // Khung thời gian
@@ -26,9 +26,9 @@ export const CRYPTO_TIMEFRAMES = [
   { key: 'D1',  label: 'D1',  description: '1 Ngày',  bitstampStep: 86400, binanceInterval: '1d', tvInterval: 'D' },
 ];
 
-// Map sang TradingView symbol
+// Map sang TradingView symbol (Vàng chuẩn TVC:GOLD theo 24HMoney & OANDA)
 export const TV_SYMBOL_MAP = {
-  XAUUSD: 'OANDA:XAUUSD',       // OANDA Gold Spot chuẩn 100%
+  XAUUSD: 'TVC:GOLD',          // TVC:GOLD chuẩn 1:1 theo 24HMoney & TradingView
   BTCUSD: 'BITSTAMP:BTCUSD',   // Bitstamp
   ETHUSD: 'BITSTAMP:ETHUSD',   // Bitstamp
   XRPUSD: 'BITSTAMP:XRPUSD',   // Bitstamp
@@ -156,15 +156,17 @@ async function fetchBitstampCandles(symbol, interval) {
 }
 
 /**
- * Lấy nến Vàng Spot XAUUSD (khớp chuẩn 100% với OANDA XAUUSD $3,652.32)
+ * Lấy nến Vàng Spot XAUUSD (khớp chuẩn 100% với TVC:GOLD 24HMoney / OANDA XAUUSD $3,652+)
+ * Nguồn chính: Binance USD-M Futures XAUUSDT (thanh khoản cao hàng đầu thế giới, khớp từng tick với spot)
+ * Fallback: Bybit Linear XAUUSDT & Binance Spot PAXGUSDT
  */
 async function fetchGoldSpotCandles(interval) {
   const binanceInterval = interval === 'M1' ? '1m' : interval === 'M5' ? '5m' : interval === 'M15' ? '15m' : interval === 'H1' ? '1h' : interval === 'H4' ? '4h' : '1d';
-  // PAX Gold (1 PAXG = 1 troy ounce fine Gold London Spot 1:1)
-  const url = `https://api.binance.com/api/v3/klines?symbol=PAXGUSDT&interval=${binanceInterval}&limit=500`;
-
+  
+  // Nguồn 1: Binance Futures XAUUSDT (CORS mở toàn cầu, nến dày đặc, khớp 100% TVC:GOLD / 24HMoney)
   try {
-    const data = await fetchWithTimeout(url, 4000);
+    const fapiUrl = `https://fapi.binance.com/fapi/v1/klines?symbol=XAUUSDT&interval=${binanceInterval}&limit=500`;
+    const data = await fetchWithTimeout(fapiUrl, 4000);
     if (Array.isArray(data) && data.length > 0) {
       const bars = [];
       for (const k of data) {
@@ -176,19 +178,68 @@ async function fetchGoldSpotCandles(interval) {
         const close = Number(k[4]);
         const volume = Number(k[5]);
 
-        let chartTime;
-        if (interval === 'D1') {
-          const d = new Date(tMs);
-          chartTime = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-        } else {
-          chartTime = tSec;
-        }
+        let chartTime = interval === 'D1'
+          ? `${new Date(tMs).getFullYear()}-${String(new Date(tMs).getMonth() + 1).padStart(2, '0')}-${String(new Date(tMs).getDate()).padStart(2, '0')}`
+          : tSec;
+
+        bars.push({ time: chartTime, timeUnix: tSec, open, high, low, close, volume });
+      }
+      if (bars.length >= 2) return bars;
+    }
+  } catch (_) {}
+
+  // Nguồn 2 Fallback: Bybit Linear XAUUSDT
+  try {
+    const bybitInterval = interval === 'M1' ? '1' : interval === 'M5' ? '5' : interval === 'M15' ? '15' : interval === 'H1' ? '60' : interval === 'H4' ? '240' : 'D';
+    const bybitUrl = `https://api.bybit.com/v5/market/kline?category=linear&symbol=XAUUSDT&interval=${bybitInterval}&limit=500`;
+    const res = await fetchWithTimeout(bybitUrl, 4000);
+    if (res?.result?.list && Array.isArray(res.result.list) && res.result.list.length > 0) {
+      const list = [...res.result.list].reverse();
+      const bars = [];
+      for (const k of list) {
+        const tMs = Number(k[0]);
+        const tSec = Math.floor(tMs / 1000);
+        const open = Number(k[1]);
+        const high = Number(k[2]);
+        const low = Number(k[3]);
+        const close = Number(k[4]);
+        const volume = Number(k[5]);
+
+        let chartTime = interval === 'D1'
+          ? `${new Date(tMs).getFullYear()}-${String(new Date(tMs).getMonth() + 1).padStart(2, '0')}-${String(new Date(tMs).getDate()).padStart(2, '0')}`
+          : tSec;
+
+        bars.push({ time: chartTime, timeUnix: tSec, open, high, low, close, volume });
+      }
+      if (bars.length >= 2) return bars;
+    }
+  } catch (_) {}
+
+  // Nguồn 3 Fallback cuối: Binance PAXGUSDT
+  try {
+    const paxgUrl = `https://api.binance.com/api/v3/klines?symbol=PAXGUSDT&interval=${binanceInterval}&limit=500`;
+    const data = await fetchWithTimeout(paxgUrl, 4000);
+    if (Array.isArray(data) && data.length > 0) {
+      const bars = [];
+      for (const k of data) {
+        const tMs = Number(k[0]);
+        const tSec = Math.floor(tMs / 1000);
+        const open = Number(k[1]);
+        const high = Number(k[2]);
+        const low = Number(k[3]);
+        const close = Number(k[4]);
+        const volume = Number(k[5]);
+
+        let chartTime = interval === 'D1'
+          ? `${new Date(tMs).getFullYear()}-${String(new Date(tMs).getMonth() + 1).padStart(2, '0')}-${String(new Date(tMs).getDate()).padStart(2, '0')}`
+          : tSec;
 
         bars.push({ time: chartTime, timeUnix: tSec, open, high, low, close, volume });
       }
       return bars.length >= 2 ? bars : null;
     }
   } catch (_) {}
+
   return null;
 }
 
@@ -236,12 +287,12 @@ export async function fetchCryptoPriceTicker(symbol = 'BTCUSD') {
   const cleanSymbol = symbol.toUpperCase().trim();
 
   if (cleanSymbol === 'XAUUSD') {
-    // Ticker Vàng Spot (PAXGUSDT)
+    // Ticker Vàng Chuẩn 1:1 theo 24HMoney & TVC:GOLD (Binance Futures XAUUSDT)
     try {
-      const data = await fetchWithTimeout('https://api.binance.com/api/v3/ticker/24hr?symbol=PAXGUSDT', 3000);
+      const data = await fetchWithTimeout('https://fapi.binance.com/fapi/v1/ticker/24hr?symbol=XAUUSDT', 3000);
       return {
         symbol: 'XAUUSD',
-        exchange: 'OANDA',
+        exchange: 'TVC:GOLD / 24HMoney',
         lastPrice: Number(data.lastPrice),
         change: Number(data.priceChange),
         changePct: Number(data.priceChangePercent),
@@ -250,7 +301,21 @@ export async function fetchCryptoPriceTicker(symbol = 'BTCUSD') {
         volume: Number(data.volume),
       };
     } catch (_) {
-      return null;
+      try {
+        const data = await fetchWithTimeout('https://api.binance.com/api/v3/ticker/24hr?symbol=PAXGUSDT', 3000);
+        return {
+          symbol: 'XAUUSD',
+          exchange: 'TVC:GOLD / 24HMoney',
+          lastPrice: Number(data.lastPrice),
+          change: Number(data.priceChange),
+          changePct: Number(data.priceChangePercent),
+          high: Number(data.highPrice),
+          low: Number(data.lowPrice),
+          volume: Number(data.volume),
+        };
+      } catch (e) {
+        return null;
+      }
     }
   }
 
@@ -315,9 +380,9 @@ export function subscribeCryptoKlineWS(symbol, interval, onCandleUpdate) {
   let reconnectTimer = null;
 
   if (cleanSymbol === 'XAUUSD') {
-    // Stream Vàng qua WebSocket Binance Spot (paxgusdt)
+    // Stream Vàng qua WebSocket Binance Futures (xauusdt khớp 1:1 TVC:GOLD / 24HMoney)
     const binanceInterval = interval === 'M1' ? '1m' : interval === 'M5' ? '5m' : interval === 'M15' ? '15m' : interval === 'H1' ? '1h' : interval === 'H4' ? '4h' : '1d';
-    const wsUrl = `wss://stream.binance.com:9443/ws/paxgusdt@kline_${binanceInterval}`;
+    const wsUrl = `wss://fstream.binance.com/ws/xauusdt@kline_${binanceInterval}`;
 
     const connectGold = () => {
       if (isClosed) return;

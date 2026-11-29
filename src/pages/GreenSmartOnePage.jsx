@@ -24,6 +24,7 @@ import {
   subscribeCryptoKlineWS,
   CRYPTO_ASSETS,
   CRYPTO_TIMEFRAMES,
+  TV_SYMBOL_MAP,
   isCryptoSymbol,
 } from '../services/cryptoPriceService';
 import { computeGreenSmartOne, validateLicense } from '../services/greenSmartOneEngine';
@@ -364,17 +365,10 @@ export default function GreenSmartOnePage() {
   // ── Danh sách timeframe phù hợp mode ──
   const availableTimeframes = assetMode === 'crypto' ? CRYPTO_TIMEFRAMES : VN_TIMEFRAMES;
 
-  // ── Tên hiển thị cho TradingView Widget (OANDA cho Vàng XAUUSD, BITSTAMP cho toàn bộ Crypto khác) ──
+  // ── Tên hiển thị cho TradingView Widget (TVC:GOLD theo 24HMoney & OANDA, BITSTAMP cho Crypto) ──
   const tvSymbol = useMemo(() => {
     if (!isCryptoSymbol(symbol)) return symbol;
-    const map = {
-      XAUUSD: 'OANDA:XAUUSD',      // OANDA Gold Spot chuẩn 100%
-      BTCUSD: 'BITSTAMP:BTCUSD',  // BITSTAMP
-      ETHUSD: 'BITSTAMP:ETHUSD',  // BITSTAMP
-      XRPUSD: 'BITSTAMP:XRPUSD',  // BITSTAMP
-      SOLUSD: 'BITSTAMP:SOLUSD',  // BITSTAMP
-    };
-    return map[symbol] || `BITSTAMP:${symbol}`;
+    return TV_SYMBOL_MAP[symbol] || (symbol === 'XAUUSD' ? 'TVC:GOLD' : `BITSTAMP:${symbol}`);
   }, [symbol]);
 
   // ── Khung thời gian cho TradingView Widget ──
