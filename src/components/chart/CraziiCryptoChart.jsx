@@ -513,6 +513,21 @@ export default function CraziiCryptoChart({
     }
   }, [bars, craziiData]);
 
+  // Cập nhật precision & format khi đổi symbol
+  useEffect(() => {
+    if (!candleSeriesRef.current) return;
+    candleSeriesRef.current.applyOptions({
+      priceFormat: {
+        type: 'price',
+        precision: precision,
+        minMove: minMove,
+      },
+    });
+    if (mainChartRef.current) {
+      mainChartRef.current.priceScale('right').applyOptions({ autoScale: true });
+    }
+  }, [symbol, precision, minMove]);
+
   useEffect(() => {
     updateChartData();
   }, [updateChartData]);

@@ -141,8 +141,8 @@ export default function GreenSmartOnePage() {
   // ── Khi assetMode đổi: reset về symbol mặc định và timeframe phù hợp ──
   useEffect(() => {
     if (assetMode === 'crypto') {
-      setSymbol('BTCUSD');
-      setTimeframe('D1');
+      setSymbol('XAUUSD');
+      setTimeframe('M5');
     } else {
       setSymbol('FPT');
       setTimeframe('1D');
