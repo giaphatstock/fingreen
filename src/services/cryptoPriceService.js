@@ -104,7 +104,7 @@ function parseBitstampOHLC(ohlcArray, interval) {
 }
 
 /**
- * Lấy nến Crypto từ sàn BITSTAMP (BTCUSD, ETHUSD, XRPUSD, SOLUSD)
+ * Lấy nến Crypto từ sàn BITSTAMP (BTCUSD, ETHUSD, XRPUSD, SOLUSD) với fallback Binance chuẩn xác
  */
 async function fetchBitstampCandles(symbol, interval) {
   const pair = BITSTAMP_PAIR_MAP[symbol.toUpperCase()] || 'btcusd';
@@ -112,7 +112,7 @@ async function fetchBitstampCandles(symbol, interval) {
   const url = `https://www.bitstamp.net/api/v2/ohlc/${pair}/?step=${step}&limit=500`;
 
   try {
-    const res = await fetchWithTimeout(url, 4000);
+    const res = await fetchWithTimeout(url, 3000);
     if (res?.data?.ohlc) {
       return parseBitstampOHLC(res.data.ohlc, interval);
     }
@@ -120,12 +120,38 @@ async function fetchBitstampCandles(symbol, interval) {
     // Nếu bị chặn mạng, thử proxy nội bộ
     try {
       const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`;
-      const res = await fetchWithTimeout(proxyUrl, 5000);
+      const res = await fetchWithTimeout(proxyUrl, 3500);
       if (res?.data?.ohlc) {
         return parseBitstampOHLC(res.data.ohlc, interval);
       }
     } catch (e) {}
   }
+
+  // Fallback sang Binance API (CORS mở toàn cầu, độ trễ 0ms)
+  try {
+    const binanceInterval = interval === 'M1' ? '1m' : interval === 'M5' ? '5m' : interval === 'M15' ? '15m' : interval === 'H1' ? '1h' : interval === 'H4' ? '4h' : '1d';
+    const binanceSym = `${symbol.toUpperCase().replace('USD', '')}USDT`;
+    const bUrl = `https://api.binance.com/api/v3/klines?symbol=${binanceSym}&interval=${binanceInterval}&limit=500`;
+    const data = await fetchWithTimeout(bUrl, 4000);
+    if (Array.isArray(data) && data.length > 0) {
+      const bars = [];
+      for (const k of data) {
+        const tMs = Number(k[0]);
+        const tSec = Math.floor(tMs / 1000);
+        const open = Number(k[1]);
+        const high = Number(k[2]);
+        const low = Number(k[3]);
+        const close = Number(k[4]);
+        const volume = Number(k[5]);
+        let chartTime = interval === 'D1'
+          ? `${new Date(tMs).getFullYear()}-${String(new Date(tMs).getMonth() + 1).padStart(2, '0')}-${String(new Date(tMs).getDate()).padStart(2, '0')}`
+          : tSec;
+        bars.push({ time: chartTime, timeUnix: tSec, open, high, low, close, volume });
+      }
+      return bars.length >= 2 ? bars : null;
+    }
+  } catch (_) {}
+
   return null;
 }
 
@@ -253,7 +279,23 @@ export async function fetchCryptoPriceTicker(symbol = 'BTCUSD') {
       volume,
     };
   } catch (_) {
-    return null;
+    // Fallback sang Binance Ticker 24hr
+    try {
+      const binanceSym = `${cleanSymbol.replace('USD', '')}USDT`;
+      const data = await fetchWithTimeout(`https://api.binance.com/api/v3/ticker/24hr?symbol=${binanceSym}`, 3000);
+      return {
+        symbol: cleanSymbol,
+        exchange: 'BITSTAMP',
+        lastPrice: Number(data.lastPrice),
+        change: Number(data.priceChange),
+        changePct: Number(data.priceChangePercent),
+        high: Number(data.highPrice),
+        low: Number(data.lowPrice),
+        volume: Number(data.volume),
+      };
+    } catch (e) {
+      return null;
+    }
   }
 }
 

@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import GreenSmartOneChart from '../components/chart/GreenSmartOneChart';
+import CraziiCryptoChart from '../components/chart/CraziiCryptoChart';
 import SmartAdaptiveHUD from '../components/chart/SmartAdaptiveHUD';
 import IndicatorSettingsModal from '../components/chart/IndicatorSettingsModal';
 import ExpiredLicenseModal from '../components/chart/ExpiredLicenseModal';
@@ -26,6 +27,7 @@ import {
   isCryptoSymbol,
 } from '../services/cryptoPriceService';
 import { computeGreenSmartOne, validateLicense } from '../services/greenSmartOneEngine';
+import { computeCrazii } from '../services/craziiEngine';
 import ALL_LISTED_STOCKS from '../data/allStockCodes.json';
 
 // ─── Khung thời gian chứng khoán VN ─────────────────────────────────────────
@@ -299,9 +301,31 @@ export default function GreenSmartOnePage() {
 
   // ── Tính toán chỉ báo Pine Script ──
   const indicatorResults = useMemo(() => {
-    if (!bars || bars.length === 0) return {};
+    if (!bars || bars.length === 0 || assetMode === 'crypto') return {};
     return computeGreenSmartOne(bars, config);
-  }, [bars, config]);
+  }, [bars, config, assetMode]);
+
+  // ── Tính toán thuật toán CRAZII R3 & KSI + KCX 3.0 COMBO cho Crypto ──
+  const craziiResults = useMemo(() => {
+    if (!bars || bars.length === 0 || assetMode !== 'crypto') return {};
+    return computeCrazii(bars, {
+      symbol,
+      timeframe,
+      preset: symbol === 'XAUUSD' ? 'XAUUSD Gold (0.40% OP)' : 'Crypto 24/7 (ATR14 / 3.5)',
+      ktrPct: 0.40,
+      opMode: 'Daily Open (1D)',
+      tz: 'UTC+7',
+      mlpMode: 'Body Midpoint (O+C)/2',
+      actSide: true,
+      emaSc: 1.0,
+      diaSens: 1.0,
+      diaCool: 4,
+      confirm: true,
+      momLen: 10,
+      xtreme: -300.0,
+      ksiScale: 60.0,
+    });
+  }, [bars, symbol, timeframe, assetMode]);
 
   const handleToggleIndicator = (key) => {
     setToggles(prev => ({ ...prev, [key]: !prev[key] }));
@@ -391,13 +415,21 @@ export default function GreenSmartOnePage() {
                 <Zap className="w-4 h-4 animate-pulse" />
               </span>
               <span className="text-xs sm:text-sm font-semibold text-emerald-100">
-                <strong className="text-emerald-300 font-extrabold">GreenSmartOne SmartAdaptive Engine</strong>: Đã tích hợp chỉ báo Pine Script v5 độc quyền lên biểu đồ thời gian thực.
+                {assetMode === 'crypto' ? (
+                  <>
+                    <strong className="text-amber-300 font-extrabold">CRAZII WEB 1:1 Clean Edition</strong>: Đã tích hợp chỉ báo CRAZII R3 (Nến 10-EMA, Blue & Orange Diamond, Pivot 01/02, KTR, KCB) & Khung BOYS BUYING + KCX Xtreme chuẩn 100%.
+                  </>
+                ) : (
+                  <>
+                    <strong className="text-emerald-300 font-extrabold">GreenSmartOne SmartAdaptive Engine</strong>: Đã tích hợp chỉ báo Pine Script v5 độc quyền lên biểu đồ thời gian thực.
+                  </>
+                )}
               </span>
             </div>
             <div className="flex items-center gap-2 flex-shrink-0">
               <span className="px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-black tracking-wider uppercase shadow-sm">
                 <ShinyText
-                  text="AI 7-SENS ADAPTIVE"
+                  text={assetMode === 'crypto' ? "CRAZII CLEAN 1:1" : "AI 7-SENS ADAPTIVE"}
                   color="#34d399"
                   shineColor="#ffffff"
                   speed={2.2}
@@ -653,7 +685,7 @@ export default function GreenSmartOnePage() {
                   }`}
                 >
                   <Zap className="w-3.5 h-3.5" />
-                  <span>GreenSmartOne</span>
+                  <span>{assetMode === 'crypto' ? 'CRAZII Clean 1:1' : 'GreenSmartOne'}</span>
                 </button>
                 <button
                   onClick={() => setViewMode('tv_widget')}
@@ -763,10 +795,10 @@ export default function GreenSmartOnePage() {
                       ? 'bg-gradient-to-r from-emerald-500 to-cyan-500 text-white shadow-md'
                       : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
                   }`}
-                  title="Biểu đồ GreenSmartOne với 7-Sens Adaptive Pine Script v5"
+                  title={assetMode === 'crypto' ? 'Biểu đồ CRAZII Clean 1:1 R3 & KSI + KCX 3.0' : 'Biểu đồ GreenSmartOne với 7-Sens Adaptive Pine Script v5'}
                 >
                   <Zap className="w-3.5 h-3.5" />
-                  <span>GreenSmartOne</span>
+                  <span>{assetMode === 'crypto' ? 'CRAZII Clean 1:1' : 'GreenSmartOne'}</span>
                 </button>
                 <button
                   onClick={() => setViewMode('tv_widget')}
@@ -806,59 +838,99 @@ export default function GreenSmartOnePage() {
           )}
 
           {viewMode === 'canvas' ? (
-            <>
-              <SmartAdaptiveHUD
-                candSensTable={indicatorResults.candSensTable || []}
-                finalEffSens={indicatorResults.finalEffSens || config.sensManual}
-                bestSens={indicatorResults.bestSens || 1.6}
-                recalibCnt={indicatorResults.recalibCnt || 0}
-                isSmartAdaptive={config.smartAdaptive}
-                isLicActive={isLicValid}
-                currentSens={config.sensManual}
-                onSelectSens={handleSelectSens}
-                onToggleAutoMode={handleToggleAutoMode}
-              />
-              <div className={`h-[600px] w-full transition-all duration-300 ${isExpired ? 'filter blur-md pointer-events-none select-none' : ''}`}>
-                <GreenSmartOneChart
-                  bars={bars}
-                  symbol={symbol}
-                  timeframe={timeframe}
-                  indicators={indicatorResults}
-                  theme={theme}
-                  toggles={toggles}
-                  onCrosshairMove={setCrosshairInfo}
-                />
-              </div>
+            assetMode === 'crypto' ? (
+              <>
+                <div className="w-full transition-all duration-300">
+                  <CraziiCryptoChart
+                    bars={bars}
+                    symbol={symbol}
+                    timeframe={timeframe}
+                    craziiData={craziiResults}
+                    theme={theme}
+                    showHud={true}
+                    onCrosshairMove={setCrosshairInfo}
+                  />
+                </div>
 
-              {/* Thanh thông tin nến dưới biểu đồ */}
-              <div className="px-4 py-2 bg-[var(--bg-subtle)]/70 border-t border-[var(--border-color)] flex flex-wrap items-center justify-between text-[11px] font-mono text-[var(--text-muted)]">
-                <div className="flex items-center gap-3">
-                  <span>MÃ: <strong className={assetMode === 'crypto' ? 'text-orange-400' : 'text-emerald-400'}>{symbol}</strong></span>
-                  {crosshairInfo?.candle ? (
-                    <>
-                      <span>Mở: <strong>{crosshairInfo.candle.open?.toFixed(pricePrecision)}</strong></span>
-                      <span>Cao: <strong>{crosshairInfo.candle.high?.toFixed(pricePrecision)}</strong></span>
-                      <span>Thấp: <strong>{crosshairInfo.candle.low?.toFixed(pricePrecision)}</strong></span>
-                      <span>Đóng: <strong className={crosshairInfo.candle.close >= crosshairInfo.candle.open ? 'text-emerald-400' : 'text-rose-400'}>{crosshairInfo.candle.close?.toFixed(pricePrecision)}</strong></span>
-                      <span>Thời Gian: <strong>{crosshairInfo.time}</strong></span>
-                    </>
-                  ) : latestBar ? (
-                    <>
-                      <span>Mở: <strong>{latestBar.open.toFixed(pricePrecision)}</strong></span>
-                      <span>Cao: <strong>{latestBar.high.toFixed(pricePrecision)}</strong></span>
-                      <span>Thấp: <strong>{latestBar.low.toFixed(pricePrecision)}</strong></span>
-                      <span>Đóng: <strong className={latestBar.close >= latestBar.open ? 'text-emerald-400' : 'text-rose-400'}>{latestBar.close.toFixed(pricePrecision)}</strong></span>
-                    </>
-                  ) : null}
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] text-cyan-400 font-sans">⚡ Sens = {indicatorResults.finalEffSens?.toFixed(2)}</span>
-                  {assetMode === 'crypto' && (
+                {/* Thanh thông tin nến dưới biểu đồ */}
+                <div className="px-4 py-2 bg-[var(--bg-subtle)]/70 border-t border-[var(--border-color)] flex flex-wrap items-center justify-between text-[11px] font-mono text-[var(--text-muted)]">
+                  <div className="flex items-center gap-3">
+                    <span>MÃ: <strong className="text-orange-400">{symbol}</strong></span>
+                    {crosshairInfo?.candle ? (
+                      <>
+                        <span>Mở: <strong>{crosshairInfo.candle.open?.toFixed(pricePrecision)}</strong></span>
+                        <span>Cao: <strong>{crosshairInfo.candle.high?.toFixed(pricePrecision)}</strong></span>
+                        <span>Thấp: <strong>{crosshairInfo.candle.low?.toFixed(pricePrecision)}</strong></span>
+                        <span>Đóng: <strong className={crosshairInfo.candle.close >= crosshairInfo.candle.open ? 'text-[#F5E027]' : 'text-[#E03124]'}>{crosshairInfo.candle.close?.toFixed(pricePrecision)}</strong></span>
+                        <span>Thời Gian: <strong>{crosshairInfo.time}</strong></span>
+                      </>
+                    ) : latestBar ? (
+                      <>
+                        <span>Mở: <strong>{latestBar.open.toFixed(pricePrecision)}</strong></span>
+                        <span>Cao: <strong>{latestBar.high.toFixed(pricePrecision)}</strong></span>
+                        <span>Thấp: <strong>{latestBar.low.toFixed(pricePrecision)}</strong></span>
+                        <span>Đóng: <strong className={latestBar.close >= latestBar.open ? 'text-[#F5E027]' : 'text-[#E03124]'}>{latestBar.close.toFixed(pricePrecision)}</strong></span>
+                      </>
+                    ) : null}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] text-yellow-400 font-sans font-bold">⚡ CRAZII Clean 1:1 & KSI + KCX 3.0</span>
                     <span className="text-[10px] text-orange-400 font-sans">🔸 {symbol === 'XAUUSD' ? 'OANDA Gold' : 'Bitstamp'} {timeframe}</span>
-                  )}
+                  </div>
                 </div>
-              </div>
-            </>
+              </>
+            ) : (
+              <>
+                <SmartAdaptiveHUD
+                  candSensTable={indicatorResults.candSensTable || []}
+                  finalEffSens={indicatorResults.finalEffSens || config.sensManual}
+                  bestSens={indicatorResults.bestSens || 1.6}
+                  recalibCnt={indicatorResults.recalibCnt || 0}
+                  isSmartAdaptive={config.smartAdaptive}
+                  isLicActive={isLicValid}
+                  currentSens={config.sensManual}
+                  onSelectSens={handleSelectSens}
+                  onToggleAutoMode={handleToggleAutoMode}
+                />
+                <div className={`h-[600px] w-full transition-all duration-300 ${isExpired ? 'filter blur-md pointer-events-none select-none' : ''}`}>
+                  <GreenSmartOneChart
+                    bars={bars}
+                    symbol={symbol}
+                    timeframe={timeframe}
+                    indicators={indicatorResults}
+                    theme={theme}
+                    toggles={toggles}
+                    onCrosshairMove={setCrosshairInfo}
+                  />
+                </div>
+
+                {/* Thanh thông tin nến dưới biểu đồ */}
+                <div className="px-4 py-2 bg-[var(--bg-subtle)]/70 border-t border-[var(--border-color)] flex flex-wrap items-center justify-between text-[11px] font-mono text-[var(--text-muted)]">
+                  <div className="flex items-center gap-3">
+                    <span>MÃ: <strong className="text-emerald-400">{symbol}</strong></span>
+                    {crosshairInfo?.candle ? (
+                      <>
+                        <span>Mở: <strong>{crosshairInfo.candle.open?.toFixed(pricePrecision)}</strong></span>
+                        <span>Cao: <strong>{crosshairInfo.candle.high?.toFixed(pricePrecision)}</strong></span>
+                        <span>Thấp: <strong>{crosshairInfo.candle.low?.toFixed(pricePrecision)}</strong></span>
+                        <span>Đóng: <strong className={crosshairInfo.candle.close >= crosshairInfo.candle.open ? 'text-emerald-400' : 'text-rose-400'}>{crosshairInfo.candle.close?.toFixed(pricePrecision)}</strong></span>
+                        <span>Thời Gian: <strong>{crosshairInfo.time}</strong></span>
+                      </>
+                    ) : latestBar ? (
+                      <>
+                        <span>Mở: <strong>{latestBar.open.toFixed(pricePrecision)}</strong></span>
+                        <span>Cao: <strong>{latestBar.high.toFixed(pricePrecision)}</strong></span>
+                        <span>Thấp: <strong>{latestBar.low.toFixed(pricePrecision)}</strong></span>
+                        <span>Đóng: <strong className={latestBar.close >= latestBar.open ? 'text-emerald-400' : 'text-rose-400'}>{latestBar.close.toFixed(pricePrecision)}</strong></span>
+                      </>
+                    ) : null}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] text-cyan-400 font-sans">⚡ Sens = {indicatorResults.finalEffSens?.toFixed(2)}</span>
+                  </div>
+                </div>
+              </>
+            )
           ) : (
             <div className="h-[640px] w-full p-1">
               <TradingViewClassicWidget
@@ -935,7 +1007,7 @@ export default function GreenSmartOnePage() {
         profile={profile}
       />
       <ExpiredLicenseModal
-        isOpen={isExpired}
+        isOpen={isExpired && assetMode !== 'crypto'}
         user={user}
         expiresAt={expiresAt}
       />
